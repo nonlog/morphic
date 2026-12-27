@@ -8,7 +8,7 @@ import {
   type CitationLabelAllocator,
   createCitationLabelAllocator
 } from '@/lib/utils/citation'
-import { htmlToText } from '@/lib/utils/html-to-text'
+import { decodeEntities, htmlToText } from '@/lib/utils/html-to-text'
 import {
   assertPublicUrl,
   assertResolvedPublicUrl,
@@ -30,10 +30,11 @@ function assertFetchableUrl(url: string): void {
 }
 
 async function fetchRegularData(url: string): Promise<SearchResultsType> {
-  try {
-    const controller = new AbortController()
-    const timeoutId = setTimeout(() => controller.abort(), 10000) // 10 second timeout
+  const controller = new AbortController()
+  // Covers the body as well as the headers, so it is cleared only on the way out.
+  const timeoutId = setTimeout(() => controller.abort(), 10000) // 10 second timeout
 
+  try {
     const response = await safeFetch(url, {
       signal: controller.signal,
       headers: {
@@ -42,8 +43,6 @@ async function fetchRegularData(url: string): Promise<SearchResultsType> {
           'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'
       }
     })
-
-    clearTimeout(timeoutId)
 
     if (!response.ok) {
       throw new Error(`HTTP ${response.status}: ${response.statusText}`)
@@ -71,7 +70,10 @@ async function fetchRegularData(url: string): Promise<SearchResultsType> {
     const titleMatch = isHtmlContent
       ? body.match(/<title[^>]*>([^<]*)<\/title>/i)
       : null
-    const rawTitle = titleMatch ? titleMatch[1].trim() : new URL(url).hostname
+    // Decoded before the cut, so the limit cannot split an entity.
+    const rawTitle = titleMatch
+      ? decodeEntities(titleMatch[1]).trim()
+      : new URL(url).hostname
     const title =
       rawTitle.length > TITLE_CHARACTER_LIMIT
         ? rawTitle.substring(0, TITLE_CHARACTER_LIMIT) + '...'
@@ -104,6 +106,8 @@ async function fetchRegularData(url: string): Promise<SearchResultsType> {
     }
     console.error('Fetch error:', error)
     throw error instanceof Error ? error : new Error('Unknown fetch error')
+  } finally {
+    clearTimeout(timeoutId)
   }
 }
 

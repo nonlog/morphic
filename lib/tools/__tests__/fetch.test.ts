@@ -65,6 +65,17 @@ describe('regular fetch content types', () => {
     })
   })
 
+  it('decodes entities in the page title', async () => {
+    const result = await fetchRegular(
+      '<html><title>Tom &amp; Jerry&#8217;s&nbsp;big&#160;guide&#xA0;1</title><body>Hello</body></html>',
+      'text/html'
+    )
+
+    expect(result.value).toMatchObject({
+      results: [{ title: 'Tom & Jerry\u2019s big guide 1' }]
+    })
+  })
+
   it('keeps the body of XHTML with self-closing scripts', async () => {
     const result = await fetchRegular(
       '<html><head><script src="a.js" /></head><body>Lead<script>x</script></body></html>',
@@ -506,5 +517,48 @@ describe('crawl4ai extraction', () => {
     fetchCrawl4ai(() => new Response(JSON.stringify(internal)))
 
     await expect(runCrawl4ai()).rejects.toThrow('Blocked fetch URL.')
+  })
+})
+
+describe('regular fetch timeout', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  it('times out when the body stalls after the headers arrive', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_input: unknown, init?: RequestInit) => {
+        // Never closes on its own; like the platform fetch, only an abort
+        // of the request signal ends a pending body read.
+        const body = new ReadableStream({
+          start(controller) {
+            init?.signal?.addEventListener('abort', () =>
+              controller.error(init.signal?.reason)
+            )
+          }
+        })
+        return new Response(body, {
+          headers: { 'content-type': 'text/html' }
+        })
+      })
+    )
+
+    const result = fetchTool.execute?.(
+      { url, type: 'regular' },
+      { toolCallId: 'fetch', messages: [], context: {} }
+    )
+    const iterator = (result as AsyncIterable<unknown>)[Symbol.asyncIterator]()
+    await iterator.next()
+
+    const settled = expect(iterator.next()).rejects.toThrow(
+      'Request timeout after 10 seconds'
+    )
+    await vi.advanceTimersByTimeAsync(10000)
+    await settled
   })
 })
