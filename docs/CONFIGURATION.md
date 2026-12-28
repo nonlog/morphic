@@ -174,7 +174,7 @@ SEARXNG_LIMITER=false
   - `basic`: Standard search
   - `advanced`: Includes content crawling and relevance scoring
 - `SEARXNG_CRAWL_MULTIPLIER`: In advanced mode, determines how many results to crawl
-  - Example: If `MAX_RESULTS=10` and `CRAWL_MULTIPLIER=4`, up to 40 results will be crawled
+  - Example: If a search asks for 10 results and `SEARXNG_CRAWL_MULTIPLIER=4`, up to 40 results will be crawled
 
 #### Customizing SearXNG
 
@@ -285,11 +285,14 @@ Password reset requires SMTP and `BETTER_AUTH_URL`. Without them the forgot-pass
 ```bash
 SMTP_HOST=smtp.example.com
 SMTP_PORT=587
+SMTP_SECURE=false
 SMTP_USER=smtp-user
 SMTP_PASSWORD=smtp-password
 EMAIL_FROM="Morphic <morphic@example.com>"
 BETTER_AUTH_URL=https://morphic.example.com
 ```
+
+Set `SMTP_SECURE=true` if your server expects TLS from the start of the connection, which is usual on port 465. Leave it unset or `false` for port 587, where the connection is upgraded with STARTTLS when the server supports it.
 
 With SMTP configured, password-reset emails are sent and invitation links are additionally emailed to invitees.
 
@@ -545,6 +548,7 @@ R2_ACCESS_KEY_ID=[YOUR_ACCESS_KEY]
 R2_SECRET_ACCESS_KEY=[YOUR_SECRET_KEY]
 R2_ACCOUNT_ID=[YOUR_ACCOUNT_ID]  # For Cloudflare R2
 # S3_ENDPOINT=[YOUR_S3_ENDPOINT]  # Optional: generic S3-compatible endpoint
+# S3_INTERNAL_ENDPOINT=http://s3:9001  # Optional: how this server reaches S3_ENDPOINT's storage
 R2_BUCKET_NAME=[YOUR_BUCKET_NAME]
 # Optional: signed GET URL lifetime in seconds (default: 3600)
 R2_SIGNED_URL_EXPIRES_SECONDS=3600
@@ -555,6 +559,16 @@ R2_SIGNED_URL_STABILITY_WINDOW_SECONDS=900
 ```
 
 If storage variables are not configured, `/api/upload` returns `400` and uploads are disabled.
+
+`S3_ENDPOINT` is the address browsers use, and signed URLs always carry it. If the
+server cannot reach that address, for example because storage runs in a container behind
+a reverse proxy, set `S3_INTERNAL_ENDPOINT` to one it can reach. Everything the server
+sends to storage then goes there. It only applies together with `S3_ENDPOINT`, and both
+must lead to the same storage and serve objects under the same path.
+
+Storage on a private address works without `FETCH_ALLOW_PRIVATE_NETWORK`: the server
+reads attachments from the configured bucket for models that cannot fetch URLs, and any
+other private address stays refused.
 
 Attachments are re-sent to the model on every turn, and an image costs thousands of
 input tokens, so long conversations spend most of their context re-reading pictures
