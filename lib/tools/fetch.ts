@@ -2,6 +2,7 @@ import { tool, UIToolInvocation } from 'ai'
 
 import { INVALID_URL_SENTINEL, ToolFailureError } from '@/lib/errors/tool-error'
 import { crawl4aiFetchSchema, fetchSchema } from '@/lib/schema/fetch'
+import { sliceWithoutSplittingSurrogatePair } from '@/lib/streaming/helpers/slice-without-splitting-surrogate-pair'
 import { SearchResults as SearchResultsType } from '@/lib/types'
 import {
   assignCitationLabels,
@@ -78,7 +79,8 @@ async function fetchRegularData(url: string): Promise<SearchResultsType> {
       : new URL(url).hostname
     const title =
       rawTitle.length > TITLE_CHARACTER_LIMIT
-        ? rawTitle.substring(0, TITLE_CHARACTER_LIMIT) + '...'
+        ? sliceWithoutSplittingSurrogatePair(rawTitle, TITLE_CHARACTER_LIMIT) +
+          '...'
         : rawTitle
 
     const textContent = isHtmlContent
@@ -88,7 +90,10 @@ async function fetchRegularData(url: string): Promise<SearchResultsType> {
     // Limit content length
     const truncatedContent =
       textContent.length > CONTENT_CHARACTER_LIMIT
-        ? textContent.substring(0, CONTENT_CHARACTER_LIMIT) + '...[truncated]'
+        ? sliceWithoutSplittingSurrogatePair(
+            textContent,
+            CONTENT_CHARACTER_LIMIT
+          ) + '...[truncated]'
         : textContent
 
     return {
@@ -123,12 +128,22 @@ async function fetchJinaReaderData(url: string): Promise<SearchResultsType> {
       },
       signal: AbortSignal.timeout(EXTRACTION_TIMEOUT_MS)
     })
+    // The status is what tells a rate limit or an outage apart from a page
+    // with no content, and an error body need not even be JSON.
+    if (!response.ok) {
+      throw new Error(
+        `Jina Reader request failed: HTTP ${response.status} ${response.statusText}`
+      )
+    }
     const json = await response.json()
     if (!json.data || json.data.length === 0) {
       throw new Error('No data returned from Jina Reader API')
     }
 
-    const content = json.data.content.slice(0, CONTENT_CHARACTER_LIMIT)
+    const content = sliceWithoutSplittingSurrogatePair(
+      json.data.content,
+      CONTENT_CHARACTER_LIMIT
+    )
 
     return {
       results: [
@@ -158,18 +173,29 @@ async function fetchTavilyExtractData(url: string): Promise<SearchResultsType> {
       body: JSON.stringify({ api_key: apiKey, urls: [url] }),
       signal: AbortSignal.timeout(EXTRACTION_TIMEOUT_MS)
     })
+    if (!response.ok) {
+      throw new Error(
+        `Tavily Extract request failed: HTTP ${response.status} ${response.statusText}`
+      )
+    }
     const json = await response.json()
     if (!json.results || json.results.length === 0) {
       throw new Error('No results returned from content extraction service')
     }
 
     const result = json.results[0]
-    const content = result.raw_content.slice(0, CONTENT_CHARACTER_LIMIT)
+    const content = sliceWithoutSplittingSurrogatePair(
+      result.raw_content,
+      CONTENT_CHARACTER_LIMIT
+    )
 
     return {
       results: [
         {
-          title: content.slice(0, TITLE_CHARACTER_LIMIT),
+          title: sliceWithoutSplittingSurrogatePair(
+            content,
+            TITLE_CHARACTER_LIMIT
+          ),
           content,
           url: result.url
         }
@@ -256,14 +282,18 @@ function crawl4aiSearchResults(
   result: Crawl4aiCrawlResult,
   markdown: string
 ): SearchResultsType {
-  const content = markdown.slice(0, CONTENT_CHARACTER_LIMIT)
+  const content = sliceWithoutSplittingSurrogatePair(
+    markdown,
+    CONTENT_CHARACTER_LIMIT
+  )
   const resultUrl = result.redirected_url || result.url || url
   // The crawler reports this URL, so it passes the same gate as any result.
   assertPublicUrl(resultUrl)
   const rawTitle = result.metadata?.title?.trim() || new URL(resultUrl).hostname
   const title =
     rawTitle.length > TITLE_CHARACTER_LIMIT
-      ? rawTitle.substring(0, TITLE_CHARACTER_LIMIT) + '...'
+      ? sliceWithoutSplittingSurrogatePair(rawTitle, TITLE_CHARACTER_LIMIT) +
+        '...'
       : rawTitle
 
   return {
